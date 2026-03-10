@@ -23,41 +23,13 @@ namespace BankApp.Controllers
         // GET: api/Accounts
         // Получить все счета текущего пользователя
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<AccountDto>>> GetAccounts()
+        // POST: api/Accounts
+      
+        // Вспомогательный метод для получения UserId из токена
+        private int GetCurrentUserId()
         {
-            // Получаем имя текущего пользователя из токена
-            var username = User.FindFirst(ClaimTypes.Name)?.Value
-                        ?? User.FindFirst("username")?.Value;
-
-            if (string.IsNullOrEmpty(username))
-            {
-                return Unauthorized();
-            }
-
-            // Находим пользователя в БД
-            var user = await _context.Users
-                .Include(u => u.Client)
-                .FirstOrDefaultAsync(u => u.Login == username);
-
-            if (user == null || user.ClientId == null)
-            {
-                return NotFound("Пользователь не найден");
-            }
-
-            // Получаем все счета клиента
-            var accounts = await _context.Accounts
-                .Where(a => a.ClientId == user.ClientId)
-                .Select(a => new AccountDto
-                {
-                    AccountId = a.AccountId,
-                    ClientId = a.ClientId,
-                    AccountNumber = a.AccountNumber,
-                    Balance = a.Balance,
-                    CreatedAt = a.CreatedAt
-                })
-                .ToListAsync();
-
-            return Ok(accounts);
+            var claim = User.FindFirst("userId") ?? User.FindFirst(ClaimTypes.NameIdentifier);
+            return int.TryParse(claim?.Value, out var id) ? id : 1;
         }
 
         // GET: api/Accounts/5
@@ -120,6 +92,7 @@ namespace BankApp.Controllers
                 ClientId = user.ClientId.Value,
                 AccountNumber = accountNumber,
                 Balance = 0,
+                Currency = dto.Currency ?? "KGS",  // ← ДОБАВЬТЕ ЭТУ СТРОКУ!
                 CreatedAt = DateTime.UtcNow
             };
 
@@ -132,6 +105,7 @@ namespace BankApp.Controllers
                 ClientId = account.ClientId,
                 AccountNumber = account.AccountNumber,
                 Balance = account.Balance,
+                Currency = account.Currency,  // ← И ЭТУ СТРОКУ!
                 CreatedAt = account.CreatedAt
             });
         }

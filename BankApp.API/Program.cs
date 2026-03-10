@@ -42,6 +42,9 @@ builder.Services.AddDbContext<BankDbContext>(options =>
 // Регистрация сервисов
 builder.Services.AddScoped<TokenService>();
 
+// ← ДОБАВЛЕНО: Регистрация ExchangeRateService с HttpClient
+builder.Services.AddHttpClient<IExchangeRateService, ExchangeRateService>();
+
 // Добавление контроллеров
 builder.Services.AddControllers();
 
@@ -80,7 +83,7 @@ builder.Services.AddSwaggerGen(c =>
         }
     });
 
-    // ← ВАЖНО: Показывать ВСЕ контроллеры
+    // Показывать ВСЕ контроллеры в Swagger
     c.DocInclusionPredicate((docName, apiDesc) => true);
 });
 

@@ -20,7 +20,11 @@ namespace BankApp.Infrastructure.Data.Entities
         [Column(TypeName = "decimal(18, 2)")]
         public decimal Balance { get; set; }
 
-        public DateTime? CreatedAt { get; set; }
+        [StringLength(3)]
+        public string Currency { get; set; } = "KGS"; 
+
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
 
         [InverseProperty("FromAccount")]
         public virtual ICollection<Transaction>? SentTransactions { get; set; } = new List<Transaction>();

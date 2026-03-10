@@ -1,10 +1,10 @@
-using BankApp.DTOs;
+п»їusing BankApp.DTOs;
 using BankApp.Infrastructure.Data;
 using BankApp.Infrastructure.Data.Entities;
+using BankApp.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System.Security.Claims;
 
 namespace BankApp.Controllers
 {
@@ -14,144 +14,51 @@ namespace BankApp.Controllers
     public class TransactionsController : ControllerBase
     {
         private readonly BankDbContext _context;
+        private readonly IExchangeRateService _exchangeRateService;
 
-        public TransactionsController(BankDbContext context)
+        public TransactionsController(BankDbContext context, IExchangeRateService exchangeRateService)
         {
             _context = context;
+            _exchangeRateService = exchangeRateService;
         }
 
         // GET: api/Transactions
-        // Получить все транзакции текущего пользователя
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<TransactionDto>>> GetTransactions()
+        public async Task<IActionResult> GetAllTransactions()
         {
-            var username = User.FindFirst(ClaimTypes.Name)?.Value
-                        ?? User.FindFirst("username")?.Value;
-
-            var user = await _context.Users
-                .Include(u => u.Client)
-                .FirstOrDefaultAsync(u => u.Login == username);
-
-            if (user == null || user.ClientId == null)
-                return NotFound("Пользователь не найден");
-
-            // Получаем все счета пользователя
-            var userAccountIds = await _context.Accounts
-                .Where(a => a.ClientId == user.ClientId)
-                .Select(a => a.AccountId)
-                .ToListAsync();
-
-            // Получаем транзакции где пользователь отправитель или получатель
             var transactions = await _context.Transactions
-                .Where(t => userAccountIds.Contains(t.FromAccountId.Value) ||
-                           userAccountIds.Contains(t.ToAccountId.Value))
+                .Include(t => t.FromAccount)
+                .Include(t => t.ToAccount)
                 .OrderByDescending(t => t.TransactionDate)
-                .Select(t => new TransactionDto
-                {
-                    TransactionId = t.TransactionId,
-                    FromAccountId = t.FromAccountId,
-                    ToAccountId = t.ToAccountId,
-                    Amount = t.Amount,
-                    TransactionDate = t.TransactionDate,
-                    TransactionType = t.TransactionType,
-                    Description = t.Description
-                })
                 .ToListAsync();
 
-            return Ok(transactions);
-        }
-
-        // POST: api/Transactions/transfer
-        // Перевод денег между счетами
-        [HttpPost("transfer")]
-        public async Task<IActionResult> Transfer([FromBody] TransferDto model)
-        {
-            var username = User.FindFirst(ClaimTypes.Name)?.Value
-                        ?? User.FindFirst("username")?.Value;
-
-            var user = await _context.Users
-                .Include(u => u.Client)
-                .FirstOrDefaultAsync(u => u.Login == username);
-
-            if (user == null || user.ClientId == null)
-                return NotFound("Пользователь не найден");
-
-            // Находим счёт отправителя (первый счёт пользователя)
-            var fromAccount = await _context.Accounts
-                .FirstOrDefaultAsync(a => a.ClientId == user.ClientId);
-
-            if (fromAccount == null)
-                return BadRequest("У вас нет счёта");
-
-            // Находим счёт получателя
-            var toAccount = await _context.Accounts
-                .FirstOrDefaultAsync(a => a.AccountId == model.ToAccountId);
-
-            if (toAccount == null)
-                return NotFound("Счёт получателя не найден");
-
-            // Проверка баланса
-            if (fromAccount.Balance < model.Amount)
-                return BadRequest("Недостаточно средств");
-
-            // Проверка на отрицательную сумму
-            if (model.Amount <= 0)
-                return BadRequest("Сумма должна быть больше нуля");
-
-            // Выполняем перевод
-            fromAccount.Balance -= model.Amount;
-            toAccount.Balance += model.Amount;
-
-            // Создаём запись о транзакции
-            var transaction = new Transaction
+            var result = transactions.Select(t => new TransactionDto
             {
-                FromAccountId = fromAccount.AccountId,
-                ToAccountId = toAccount.AccountId,
-                Amount = model.Amount,
-                TransactionDate = DateTime.UtcNow,
-                TransactionType = "Transfer",
-                Description = model.Description ?? "Перевод средств"
-            };
-
-            _context.Transactions.Add(transaction);
-            await _context.SaveChangesAsync();
-
-            return Ok(new
-            {
-                message = "Перевод успешно выполнен",
-                transactionId = transaction.TransactionId,
-                fromBalance = fromAccount.Balance,
-                toBalance = toAccount.Balance
+                TransactionId = t.TransactionId,
+                FromAccountId = t.FromAccountId,
+                ToAccountId = t.ToAccountId,
+                Amount = t.Amount,
+                TransactionDate = t.TransactionDate,
+                TransactionType = t.TransactionType ?? "Unknown",  // в†ђ РСЃРїСЂР°РІР»РµРЅРѕ: ?? "Unknown"
+                Description = t.Description,
+                FromAccountCurrency = t.FromAccount?.Currency,
+                ToAccountCurrency = t.ToAccount?.Currency
             });
+
+            return Ok(result);
         }
 
         // GET: api/Transactions/{id}
-        // Получить конкретную транзакцию
         [HttpGet("{id}")]
-        public async Task<ActionResult<TransactionDto>> GetTransaction(int id)
+        public async Task<IActionResult> GetTransaction(int id)
         {
-            var username = User.FindFirst(ClaimTypes.Name)?.Value
-                        ?? User.FindFirst("username")?.Value;
-
-            var user = await _context.Users
-                .Include(u => u.Client)
-                .FirstOrDefaultAsync(u => u.Login == username);
-
-            if (user == null || user.ClientId == null)
-                return NotFound("Пользователь не найден");
-
-            var userAccountIds = await _context.Accounts
-                .Where(a => a.ClientId == user.ClientId)
-                .Select(a => a.AccountId)
-                .ToListAsync();
-
             var transaction = await _context.Transactions
-                .FirstOrDefaultAsync(t => t.TransactionId == id &&
-                                         (userAccountIds.Contains(t.FromAccountId.Value) ||
-                                          userAccountIds.Contains(t.ToAccountId.Value)));
+                .Include(t => t.FromAccount)
+                .Include(t => t.ToAccount)
+                .FirstOrDefaultAsync(t => t.TransactionId == id);
 
             if (transaction == null)
-                return NotFound("Транзакция не найдена");
+                return NotFound("РўСЂР°РЅР·Р°РєС†РёСЏ РЅРµ РЅР°Р№РґРµРЅР°");
 
             return Ok(new TransactionDto
             {
@@ -160,49 +67,148 @@ namespace BankApp.Controllers
                 ToAccountId = transaction.ToAccountId,
                 Amount = transaction.Amount,
                 TransactionDate = transaction.TransactionDate,
-                TransactionType = transaction.TransactionType,
-                Description = transaction.Description
+                TransactionType = transaction.TransactionType ?? "Unknown",  // в†ђ РСЃРїСЂР°РІР»РµРЅРѕ
+                Description = transaction.Description,
+                FromAccountCurrency = transaction.FromAccount?.Currency,
+                ToAccountCurrency = transaction.ToAccount?.Currency
             });
         }
 
-        // GET: api/Transactions/account/{accountId}
-        // Получить транзакции конкретного счёта
-        [HttpGet("account/{accountId}")]
-        public async Task<ActionResult<IEnumerable<TransactionDto>>> GetAccountTransactions(int accountId)
+        // POST: api/Transactions/transfer
+        [HttpPost("transfer")]
+        public async Task<IActionResult> Transfer([FromBody] TransferDto dto)
         {
-            var username = User.FindFirst(ClaimTypes.Name)?.Value
-                        ?? User.FindFirst("username")?.Value;
+            // РќР°С…РѕРґРёРј СЃС‡РµС‚Р°
+            var fromAccount = await _context.Accounts.FindAsync(dto.FromAccountId);
+            var toAccount = await _context.Accounts.FindAsync(dto.ToAccountId);
 
-            var user = await _context.Users
-                .Include(u => u.Client)
-                .FirstOrDefaultAsync(u => u.Login == username);
+            if (fromAccount == null || toAccount == null)
+                return NotFound("РћРґРёРЅ РёР· СЃС‡РµС‚РѕРІ РЅРµ РЅР°Р№РґРµРЅ");
 
-            if (user == null || user.ClientId == null)
-                return NotFound("Пользователь не найден");
+            // РџСЂРѕРІРµСЂСЏРµРј, С‡С‚Рѕ СЃС‡РµС‚Р° РїСЂРёРЅР°РґР»РµР¶Р°С‚ РѕРґРЅРѕРјСѓ РєР»РёРµРЅС‚Сѓ
+            if (fromAccount.ClientId != toAccount.ClientId)
+                return BadRequest("РџРµСЂРµРІРѕРґ РІРѕР·РјРѕР¶РµРЅ С‚РѕР»СЊРєРѕ РјРµР¶РґСѓ СЃС‡РµС‚Р°РјРё РѕРґРЅРѕРіРѕ РєР»РёРµРЅС‚Р°");
 
-            // Проверяем, что счёт принадлежит пользователю
-            var account = await _context.Accounts
-                .FirstOrDefaultAsync(a => a.AccountId == accountId && a.ClientId == user.ClientId);
+            // РљРћРќР’Р•Р РўРђР¦РРЇ Р’РђР›Р®Рў
+            decimal amountToDebit = dto.Amount;
+            decimal amountToCredit = dto.Amount;
 
+            if (fromAccount.Currency != toAccount.Currency)
+            {
+                var rate = await _exchangeRateService.GetExchangeRateAsync(
+                    fromAccount.Currency ?? "KGS",
+                    toAccount.Currency ?? "KGS");
+
+                amountToCredit = dto.Amount * rate;
+            }
+
+            // РџСЂРѕРІРµСЂСЏРµРј Р±Р°Р»Р°РЅСЃ
+            if (fromAccount.Balance < amountToDebit)
+                return BadRequest("РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ РЅР° СЃС‡С‘С‚Рµ");
+
+            // РЎРѕР·РґР°С‘Рј С‚СЂР°РЅР·Р°РєС†РёСЋ
+            var transaction = new Transaction
+            {
+                FromAccountId = fromAccount.AccountId,
+                ToAccountId = toAccount.AccountId,
+                Amount = dto.Amount,
+                TransactionDate = DateTime.UtcNow,
+                TransactionType = "Transfer",  // в†ђ Р’СЃРµРіРґР° Р·Р°РґР°С‘Рј Р·РЅР°С‡РµРЅРёРµ
+                Description = dto.Description ??
+                    ((fromAccount.Currency ?? "KGS") != (toAccount.Currency ?? "KGS")
+                        ? $"РљРѕРЅРІРµСЂС‚Р°С†РёСЏ: {dto.Amount} {fromAccount.Currency} в†’ {amountToCredit:F2} {toAccount.Currency}"
+                        : "РџРµСЂРµРІРѕРґ РјРµР¶РґСѓ СЃС‡РµС‚Р°РјРё")
+            };
+
+            // РћР±РЅРѕРІР»СЏРµРј Р±Р°Р»Р°РЅСЃС‹
+            fromAccount.Balance -= amountToDebit;
+            toAccount.Balance += amountToCredit;
+
+            // РЎРѕС…СЂР°РЅСЏРµРј РёР·РјРµРЅРµРЅРёСЏ
+            _context.Transactions.Add(transaction);
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                message = "РџРµСЂРµРІРѕРґ СѓСЃРїРµС€РЅРѕ РІС‹РїРѕР»РЅРµРЅ",
+                transactionId = transaction.TransactionId,
+                debitedAmount = amountToDebit,
+                debitedCurrency = fromAccount.Currency,
+                creditedAmount = amountToCredit,
+                creditedCurrency = toAccount.Currency,
+                fromBalance = fromAccount.Balance,
+                toBalance = toAccount.Balance
+            });
+        }
+
+        // POST: api/Transactions/deposit
+        [HttpPost("deposit")]
+        public async Task<IActionResult> Deposit([FromBody] DepositTransactionDto dto)
+        {
+            var account = await _context.Accounts.FindAsync(dto.AccountId);
             if (account == null)
-                return NotFound("Счёт не найден или не принадлежит вам");
+                return NotFound("РЎС‡С‘С‚ РЅРµ РЅР°Р№РґРµРЅ");
 
-            var transactions = await _context.Transactions
-                .Where(t => t.FromAccountId == accountId || t.ToAccountId == accountId)
-                .OrderByDescending(t => t.TransactionDate)
-                .Select(t => new TransactionDto
-                {
-                    TransactionId = t.TransactionId,
-                    FromAccountId = t.FromAccountId,
-                    ToAccountId = t.ToAccountId,
-                    Amount = t.Amount,
-                    TransactionDate = t.TransactionDate,
-                    TransactionType = t.TransactionType,
-                    Description = t.Description
-                })
-                .ToListAsync();
+            // РЎРѕР·РґР°С‘Рј С‚СЂР°РЅР·Р°РєС†РёСЋ РїРѕРїРѕР»РЅРµРЅРёСЏ
+            var transaction = new Transaction
+            {
+                FromAccountId = 0,  // в†ђ 0 РІРјРµСЃС‚Рѕ null (РµСЃР»Рё СЃРІРѕР№СЃС‚РІРѕ int, Р° РЅРµ int?)
+                ToAccountId = account.AccountId,
+                Amount = dto.Amount,
+                TransactionDate = DateTime.UtcNow,
+                TransactionType = "Deposit",  // в†ђ Р’СЃРµРіРґР° Р·Р°РґР°С‘Рј Р·РЅР°С‡РµРЅРёРµ
+                Description = dto.Description ?? "РџРѕРїРѕР»РЅРµРЅРёРµ СЃС‡С‘С‚Р°"
+            };
 
-            return Ok(transactions);
+            // РћР±РЅРѕРІР»СЏРµРј Р±Р°Р»Р°РЅСЃ
+            account.Balance += dto.Amount;
+
+            _context.Transactions.Add(transaction);
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                message = "РЎС‡С‘С‚ СѓСЃРїРµС€РЅРѕ РїРѕРїРѕР»РЅРµРЅ",
+                transactionId = transaction.TransactionId,
+                newBalance = account.Balance
+            });
+        }
+
+        // POST: api/Transactions/withdraw
+        [HttpPost("withdraw")]
+        public async Task<IActionResult> Withdraw([FromBody] WithdrawTransactionDto dto)
+        {
+            var account = await _context.Accounts.FindAsync(dto.AccountId);
+            if (account == null)
+                return NotFound("РЎС‡С‘С‚ РЅРµ РЅР°Р№РґРµРЅ");
+
+            // РџСЂРѕРІРµСЂСЏРµРј Р±Р°Р»Р°РЅСЃ
+            if (account.Balance < dto.Amount)
+                return BadRequest("РќРµРґРѕСЃС‚Р°С‚РѕС‡РЅРѕ СЃСЂРµРґСЃС‚РІ РЅР° СЃС‡С‘С‚Рµ");
+
+            // РЎРѕР·РґР°С‘Рј С‚СЂР°РЅР·Р°РєС†РёСЋ СЃРЅСЏС‚РёСЏ
+            var transaction = new Transaction
+            {
+                FromAccountId = account.AccountId,
+                ToAccountId = 0,  // в†ђ 0 РІРјРµСЃС‚Рѕ null (РµСЃР»Рё СЃРІРѕР№СЃС‚РІРѕ int, Р° РЅРµ int?)
+                Amount = dto.Amount,
+                TransactionDate = DateTime.UtcNow,
+                TransactionType = "Withdrawal",  // в†ђ Р’СЃРµРіРґР° Р·Р°РґР°С‘Рј Р·РЅР°С‡РµРЅРёРµ
+                Description = dto.Description ?? "РЎРЅСЏС‚РёРµ СЃРѕ СЃС‡С‘С‚Р°"
+            };
+
+            // РћР±РЅРѕРІР»СЏРµРј Р±Р°Р»Р°РЅСЃ
+            account.Balance -= dto.Amount;
+
+            _context.Transactions.Add(transaction);
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                message = "РЎСЂРµРґСЃС‚РІР° СѓСЃРїРµС€РЅРѕ СЃРЅСЏС‚С‹",
+                transactionId = transaction.TransactionId,
+                newBalance = account.Balance
+            });
         }
     }
 }
